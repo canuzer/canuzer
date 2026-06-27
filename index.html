@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kepçe Hidrolik Simülatörü</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d1117; color: #e2e8f0; font-family: 'Courier New', monospace; padding: 16px; min-height: 100vh; }
+  h1 { font-size: 15px; font-weight: bold; color: #fbbf24; margin-bottom: 12px; letter-spacing: 1px; }
+  canvas { display: block; border: 1px solid #1e293b; border-radius: 6px; }
+  body { overflow-x: auto; }
+  .slider-row { margin: 10px 0; display: flex; align-items: center; gap: 10px; }
+  .slider-row label { color: #93c5fd; min-width: 180px; font-size: 13px; }
+  .slider-row input[type=range] { flex: 1; accent-color: #fbbf24; height: 6px; }
+  .slider-val { color: #fbbf24; min-width: 65px; text-align: right; font-size: 13px; font-weight: bold; }
+  .bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .panel { background: #111827; border: 1px solid #1e293b; border-radius: 6px; padding: 12px; }
+  .section-title { font-size: 11px; letter-spacing: 2px; color: #64748b; text-transform: uppercase; margin-bottom: 10px; border-bottom: 1px solid #1e293b; padding-bottom: 6px; }
+  .pg { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; align-items: center; }
+  .pg label { font-size: 12px; color: #94a3b8; text-align: right; }
+  .pg input[type=number] { width: 85px; font-size: 12px; padding: 4px 8px; background: #0d1117; border: 1px solid #1e293b; border-radius: 4px; color: #e2e8f0; text-align: right; font-family: 'Courier New', monospace; }
+  .pg input[type=number]:focus { outline: none; border-color: #3b82f6; }
+  .res-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #1e293b; font-size: 13px; }
+  .res-row:last-child { border-bottom: none; }
+  .res-lbl { color: #94a3b8; font-size: 12px; }
+  .res-val { font-weight: bold; color: #38bdf8; }
+  .res-val.green { color: #34d399; }
+  .res-val.warn { color: #fbbf24; }
+  .res-val.err { color: #f87171; }
+  @media (max-width: 700px) { .bottom { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<h1>⚙ KEPÇE HİDROLİK SİMÜLATÖRÜ</h1>
+
+<canvas id="kcv"></canvas>
+
+<div class="slider-row">
+  <label>OA Silindir Boyu</label>
+  <input type="range" id="oaSlider" min="450" max="850" value="648" step="1">
+  <span class="slider-val" id="oaVal">648 mm</span>
+</div>
+
+<div class="bottom">
+
+  <div class="panel">
+    <div class="section-title">Parametreler</div>
+    <div class="pg">
+      <label>Silindir iç çapı (mm)</label><input type="number" id="p_bore" value="63" min="1">
+      <label>Rod çapı (mm)</label><input type="number" id="p_rod" value="40" min="1">
+      <label>Basınç (bar)</label><input type="number" id="p_pres" value="200" min="1">
+      <label>AB uzunluğu (mm)</label><input type="number" id="p_AB" value="255" min="1">
+      <label>BC uzunluğu (mm)</label><input type="number" id="p_BC" value="1166" min="1">
+      <label>y açısı (derece)</label><input type="number" id="p_y" value="93">
+      <label>B noktası X (mm)</label><input type="number" id="p_Bx" value="825">
+      <label>B noktası Y (mm)</label><input type="number" id="p_By" value="-112">
+      <label>OA slider min (mm)</label><input type="number" id="p_oamin" value="450" min="1">
+      <label>OA slider max (mm)</label><input type="number" id="p_oamax" value="850" min="1">
+      <label>Canvas genişlik (px)</label><input type="number" id="p_cvw" value="1200" min="400" step="50">
+      <label>Canvas yükseklik (px)</label><input type="number" id="p_cvh" value="500" min="200" step="50">
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="section-title">Hesaplamalar</div>
+    <div id="results"></div>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  const cv = document.getElementById('kcv');
+  const ctx = cv.getContext('2d');
+
+  function getP() {
+    return {
+      D_bore: +document.getElementById('p_bore').value,
+      D_rod:  +document.getElementById('p_rod').value,
+      P:      +document.getElementById('p_pres').value,
+      AB:     +document.getElementById('p_AB').value,
+      BC:     +document.getElementById('p_BC').value,
+      y_deg:  +document.getElementById('p_y').value,
+      Bx:     +document.getElementById('p_Bx').value,
+      By:     +document.getElementById('p_By').value,
+      OA:     +document.getElementById('oaSlider').value,
+      OA_min: +document.getElementById('p_oamin').value,
+      OA_max: +document.getElementById('p_oamax').value,
+      cvW:    +document.getElementById('p_cvw').value || 1200,
+      cvH:    +document.getElementById('p_cvh').value || 500,
+    };
+  }
+
+  function solve(p) {
+    const d = Math.hypot(p.Bx, p.By);
+    const r1 = p.OA, r2 = p.AB;
+    if (r1 + r2 < d - 0.01 || Math.abs(r1 - r2) > d + 0.01) return null;
+    const a = (r1*r1 - r2*r2 + d*d) / (2*d);
+    const h2 = r1*r1 - a*a;
+    if (h2 < -0.01) return null;
+    const h = Math.sqrt(Math.max(0, h2));
+    const ux = p.Bx/d, uy = p.By/d;
+    const px = -uy, py = ux;
+    const A1 = [a*ux + h*px, a*uy + h*py];
+    const A2 = [a*ux - h*px, a*uy - h*py];
+    const A = A1[1] > A2[1] ? A1 : A2;
+    const tBA = Math.atan2(A[1]-p.By, A[0]-p.Bx);
+    const tBC = tBA - p.y_deg * Math.PI / 180;
+    const C = [p.Bx + p.BC * Math.cos(tBC), p.By + p.BC * Math.sin(tBC)];
+    return { O:[0,0], B:[p.Bx, p.By], A, C, tBA, tBC };
+  }
+
+  function calcF(p, g) {
+    if (!g) return null;
+    const [Ax, Ay] = g.A;
+    const OA = Math.hypot(Ax, Ay);
+    const d_perp = Math.abs(Ax * p.By - Ay * p.Bx) / OA;
+    const P_pa = p.P * 1e5;
+    const b_m = p.D_bore / 1000, r_m = p.D_rod / 1000;
+    const A_bore = Math.PI / 4 * b_m * b_m;
+    const A_ann  = Math.PI / 4 * (b_m * b_m - r_m * r_m);
+    const F_ext = P_pa * A_bore;
+    const F_ret = P_pa * A_ann;
+    const F_C_ext = F_ext * d_perp / p.BC;
+    const F_C_ret = F_ret * d_perp / p.BC;
+    // OAB angle (angle at vertex A between rays AO and AB)
+    const [Bx, By] = g.B;
+    const aoX=-Ax, aoY=-Ay;
+    const abX=Bx-Ax, abY=By-Ay;
+    const dot = aoX*abX + aoY*abY;
+    const OAB_rad = Math.acos(Math.max(-1, Math.min(1, dot / (OA * p.AB))));
+    const OAB_deg = OAB_rad * 180 / Math.PI;
+
+    // Tangential (perpendicular to BA → creates torque at B) and radial (along BA) components
+    const F_tan_ext = F_ext * Math.sin(OAB_rad);
+    const F_tan_ret = F_ret * Math.sin(OAB_rad);
+    const F_rad_ext = F_ext * Math.cos(OAB_rad);
+    const F_rad_ret = F_ret * Math.cos(OAB_rad);
+
+    return {
+      F_ext, F_ret, F_C_ext, F_C_ret,
+      F_tan_ext, F_tan_ret, F_rad_ext, F_rad_ret,
+      d_perp, OA, A_bore, A_ann,
+      theta_BA_deg: g.tBA * 180 / Math.PI,
+      OAB_deg,
+      valid: A_ann > 0
+    };
+  }
+
+  function makeTransform(pts, W, H, margin) {
+    margin = margin || 60;
+    let minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity;
+    pts.forEach(([x,y]) => {
+      minX=Math.min(minX,x); maxX=Math.max(maxX,x);
+      minY=Math.min(minY,y); maxY=Math.max(maxY,y);
+    });
+    const scale = Math.min((W-2*margin)/(maxX-minX+1), (H-2*margin)/(maxY-minY+1));
+    const ox = margin + (W-2*margin)/2 - (minX+maxX)/2*scale;
+    const oy = H - margin - (H-2*margin)/2 + (minY+maxY)/2*scale;
+    const T = (wx, wy) => [ox + wx*scale, oy - wy*scale];
+    T.scale = scale; T.ox = ox; T.oy = oy;
+    T.inv = (sx, sy) => [(sx-ox)/scale, (oy-sy)/scale];
+    return T;
+  }
+
+  function drawAxes(ctx, T, W, H) {
+    const [osx, osy] = T(0, 0);
+    const step = 200;
+    const [wxMin] = T.inv(0, 0);
+    const [wxMax] = T.inv(W, 0);
+    const [, wyMin] = T.inv(0, H);
+    const [, wyMax] = T.inv(0, 0);
+    const axCol = '#3a5070';
+    const lblCol = '#5a7898';
+    const tickLen = 5;
+
+    ctx.save();
+    ctx.font = '10px Courier New';
+
+    // X axis
+    ctx.strokeStyle = axCol; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(0, osy); ctx.lineTo(W-10, osy); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(W-10, osy); ctx.lineTo(W-18, osy-5); ctx.moveTo(W-10, osy); ctx.lineTo(W-18, osy+5);
+    ctx.stroke();
+    ctx.fillStyle = lblCol; ctx.textAlign = 'right';
+    ctx.fillText('X (mm)', W-4, osy-6);
+
+    // Y axis
+    ctx.strokeStyle = axCol; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(osx, H); ctx.lineTo(osx, 10); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(osx, 10); ctx.lineTo(osx-5, 18); ctx.moveTo(osx, 10); ctx.lineTo(osx+5, 18);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(osx-22, H/2);
+    ctx.rotate(-Math.PI/2);
+    ctx.fillStyle = lblCol; ctx.textAlign = 'center';
+    ctx.font = '10px Courier New';
+    ctx.fillText('Y (mm)', 0, 0);
+    ctx.restore();
+
+    // X ticks
+    const x0 = Math.ceil(wxMin/step)*step;
+    const x1 = Math.floor(wxMax/step)*step;
+    for(let wx=x0; wx<=x1; wx+=step) {
+      const [sx] = T(wx, 0);
+      ctx.strokeStyle = axCol; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(sx, osy-tickLen); ctx.lineTo(sx, osy+tickLen); ctx.stroke();
+      ctx.fillStyle = lblCol; ctx.textAlign = 'center'; ctx.font = '10px Courier New';
+      ctx.fillText(wx, sx, osy + (wx===0 ? 14 : 14));
+    }
+
+    // Y ticks
+    const y0 = Math.ceil(wyMin/step)*step;
+    const y1 = Math.floor(wyMax/step)*step;
+    for(let wy=y0; wy<=y1; wy+=step) {
+      if(wy===0) continue;
+      const [, sy] = T(0, wy);
+      ctx.strokeStyle = axCol; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(osx-tickLen, sy); ctx.lineTo(osx+tickLen, sy); ctx.stroke();
+      ctx.fillStyle = lblCol; ctx.textAlign = 'right'; ctx.font = '10px Courier New';
+      ctx.fillText(wy, osx-8, sy+4);
+    }
+
+    ctx.restore();
+  }
+
+  function drawArrow(ctx, x1,y1, x2,y2, color, lw) {
+    const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy);
+    if(len<1) return;
+    const ux=dx/len, uy=dy/len, s=10;
+    ctx.beginPath();
+    ctx.moveTo(x1,y1); ctx.lineTo(x2,y2);
+    ctx.moveTo(x2,y2);
+    ctx.lineTo(x2-s*ux+s*0.4*uy, y2-s*uy-s*0.4*ux);
+    ctx.moveTo(x2,y2);
+    ctx.lineTo(x2-s*ux-s*0.4*uy, y2-s*uy+s*0.4*ux);
+    ctx.strokeStyle=color; ctx.lineWidth=lw||2; ctx.stroke();
+  }
+
+  function drawCylinder(ctx, x1,y1, x2,y2, color) {
+    const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy);
+    if(len<2) return;
+    const ux=dx/len, uy=dy/len, px=-uy, py=ux, w=6;
+    ctx.beginPath();
+    ctx.moveTo(x1+px*w, y1+py*w); ctx.lineTo(x2+px*w, y2+py*w);
+    ctx.lineTo(x2-px*w, y2-py*w); ctx.lineTo(x1-px*w, y1-py*w);
+    ctx.closePath();
+    ctx.fillStyle = color+'28'; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    const mx=x1+dx*0.55, my=y1+dy*0.55;
+    ctx.beginPath();
+    ctx.moveTo(mx+px*(w+4), my+py*(w+4));
+    ctx.lineTo(mx-px*(w+4), my-py*(w+4));
+    ctx.strokeStyle=color; ctx.lineWidth=1.5; ctx.stroke();
+  }
+
+  function draw(p, g, f) {
+    const W=cv.width, H=cv.height;
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle='#0d1117'; ctx.fillRect(0,0,W,H);
+
+    if (!g) {
+      ctx.fillStyle='#f87171'; ctx.font='14px Courier New';
+      ctx.fillText('Geometri çözümsüz — silindir boyu aralık dışı', 40, H/2);
+      return;
+    }
+
+    const allPts = [g.O, g.B, g.A, g.C, [-150, p.By-30], [p.Bx+40, p.By+55]];
+    const T = makeTransform(allPts, W, H, 65);
+    const s = pt => T(pt[0], pt[1]);
+
+    const sO=s(g.O), sB=s(g.B), sA=s(g.A), sC=s(g.C);
+
+    const scaleVal = Math.abs(T(100,0)[0]-T(0,0)[0]);
+
+    // Grid
+    ctx.save();
+    ctx.strokeStyle='#1a2332'; ctx.lineWidth=0.5;
+    for(let wx=-200; wx<=g.C[0]+200; wx+=200) {
+      const [sx]=T(wx,0);
+      ctx.beginPath(); ctx.moveTo(sx,0); ctx.lineTo(sx,H); ctx.stroke();
+    }
+    for(let wy=Math.floor((p.By-200)/200)*200; wy<=g.C[1]+200; wy+=200) {
+      const [,sy]=T(0,wy);
+      ctx.beginPath(); ctx.moveTo(0,sy); ctx.lineTo(W,sy); ctx.stroke();
+    }
+    ctx.restore();
+
+    // Coordinate axes
+    drawAxes(ctx, T, W, H);
+
+    // Base frame
+    const fxL=T(-130,0)[0], fxR=T(p.Bx+30,0)[0];
+    const fyT=T(0, p.By+50)[1], fyB=T(0, p.By-28)[1];
+    ctx.fillStyle='#c8b40022'; ctx.strokeStyle='#c8b400'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.roundRect(fxL, fyT, fxR-fxL, fyB-fyT, 3); ctx.fill(); ctx.stroke();
+
+    // O support bracket
+    ctx.fillStyle='#c8b40018'; ctx.strokeStyle='#c8b400'; ctx.lineWidth=1.2;
+    const brkW=12, brkH=Math.abs(sO[1]-fyT)+4;
+    ctx.beginPath(); ctx.roundRect(sO[0]-brkW/2, fyT-brkH, brkW, brkH, 2); ctx.fill(); ctx.stroke();
+
+    // OA Cylinder
+    drawCylinder(ctx, sO[0],sO[1], sA[0],sA[1], '#cc44cc');
+
+    // Arm: B→A and B→C
+    ctx.strokeStyle='#d0d8e8'; ctx.lineWidth=4;
+    ctx.lineJoin='round';
+    ctx.beginPath(); ctx.moveTo(sA[0],sA[1]); ctx.lineTo(sB[0],sB[1]); ctx.lineTo(sC[0],sC[1]); ctx.stroke();
+
+    // y angle arc at B
+    const arcR = scaleVal * 30;
+    ctx.strokeStyle='#fbbf2488'; ctx.lineWidth=1.2;
+    ctx.beginPath();
+    ctx.arc(sB[0], sB[1], arcR, -g.tBA, -g.tBC, g.tBA > g.tBC);
+    ctx.stroke();
+    const midAngle = -(g.tBA + g.tBC)/2;
+    ctx.fillStyle='#fbbf24'; ctx.font='11px Courier New';
+    ctx.fillText('y='+p.y_deg+'°', sB[0]+Math.cos(midAngle)*(arcR+6), sB[1]+Math.sin(midAngle)*(arcR+6)+4);
+
+    // Force arrow at C (perpendicular to BC)
+    const perp_dx = -Math.sin(g.tBC);
+    const perp_dy =  Math.cos(g.tBC);
+    const fLen = Math.min(70, scaleVal * 80);
+    const fx1=sC[0]-perp_dx*fLen*0.3, fy1=sC[1]+perp_dy*fLen*0.3;
+    const fx2=sC[0]+perp_dx*fLen*0.7, fy2=sC[1]-perp_dy*fLen*0.7;
+    drawArrow(ctx, fx1, fy1, fx2, fy2, '#22c55e', 2.5);
+    ctx.fillStyle='#22c55e'; ctx.font='bold 12px Courier New';
+    ctx.fillText('F', fx2+6, fy2-4);
+
+    // Pivot circles
+    const pivotData = [
+      {pt:sO, color:'#3b82f6', lbl:'O', dx:-12, dy:-14},
+      {pt:sB, color:'#3b82f6', lbl:'B', dx:6,   dy:12},
+      {pt:sA, color:'#cc44cc', lbl:'A', dx:-8,  dy:-14},
+      {pt:sC, color:'#22c55e', lbl:'C', dx:6,   dy:-10},
+    ];
+    pivotData.forEach(({pt, color, lbl, dx, dy}) => {
+      ctx.beginPath(); ctx.arc(pt[0],pt[1], 5,0,Math.PI*2);
+      ctx.fillStyle=color; ctx.fill();
+      ctx.strokeStyle='#0d1117'; ctx.lineWidth=1.5; ctx.stroke();
+      ctx.font='bold 13px Courier New'; ctx.fillStyle='#f0f0f0';
+      ctx.fillText(lbl, pt[0]+dx, pt[1]+dy);
+    });
+
+    // Coord labels
+    ctx.font='10px Courier New'; ctx.fillStyle='#5577aa';
+    ctx.fillText('O (0,0)', sO[0]+10, sO[1]-16);
+    ctx.fillText(`B (${p.Bx}, ${p.By})`, sB[0]+10, sB[1]+18);
+
+    // OA length dimension line
+    ctx.save();
+    ctx.strokeStyle='#cc44cc66'; ctx.lineWidth=1; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(sO[0],sO[1]); ctx.lineTo(sA[0],sA[1]); ctx.stroke();
+    ctx.setLineDash([]);
+    const midX=(sO[0]+sA[0])/2, midY=(sO[1]+sA[1])/2;
+    ctx.fillStyle='#cc44cc'; ctx.font='11px Courier New';
+    ctx.fillText(p.OA.toFixed(0)+' mm', midX+6, midY-6);
+    ctx.restore();
+  }
+
+  function updateResults(p, f) {
+    const div = document.getElementById('results');
+    if (!f) {
+      div.innerHTML='<div style="color:#f87171;font-size:13px;">Geometri çözümsüz</div>';
+      return;
+    }
+    const warn = !f.valid ? ' <span style="color:#fbbf24;font-size:10px;">(rod≥bore!)</span>' : '';
+    const rows = [
+      ['OA uzunluğu',                   p.OA.toFixed(0)+' mm',                                    ''],
+      ['Moment kolu (B→OA)',            f.d_perp.toFixed(1)+' mm',                                ''],
+      ['OAB açısı',                     f.OAB_deg.toFixed(2)+'°',                                 ''],
+      ['BA açısı',                      f.theta_BA_deg.toFixed(1)+'°',                            ''],
+      ['Piston alanı',                 (f.A_bore*1e6).toFixed(1)+' mm²',                          ''],
+      ['Yüzük alanı',                  (f.A_ann*1e6).toFixed(1)+' mm²'+warn,                      ''],
+      ['— İtme kuvveti (uzama)',        (f.F_ext/1000).toFixed(2)+' kN',                          'green'],
+      ['— Çekme kuvveti (kısalma)',     f.valid?(f.F_ret/1000).toFixed(2)+' kN':'—',              f.valid?'green':'warn'],
+      ['— Tanjant bileşen (itme)',      (f.F_tan_ext/1000).toFixed(2)+' kN',                      'green'],
+      ['— Tanjant bileşen (çekme)',     f.valid?(f.F_tan_ret/1000).toFixed(2)+' kN':'—',          f.valid?'green':'warn'],
+      ['— Radyal bileşen (itme)',       (f.F_rad_ext/1000).toFixed(2)+' kN',                      ''],
+      ['— Radyal bileşen (çekme)',      f.valid?(f.F_rad_ret/1000).toFixed(2)+' kN':'—',          f.valid?'':'warn'],
+      ['⟹ F @ C (itme)',               (f.F_C_ext/1000).toFixed(3)+' kN',                        'green'],
+      ['⟹ F @ C (çekme)',              f.valid?(f.F_C_ret/1000).toFixed(3)+' kN':'—',            f.valid?'green':'warn'],
+    ];
+    div.innerHTML = rows.map(([l,v,cls])=>
+      `<div class="res-row">
+        <span class="res-lbl">${l}</span>
+        <span class="res-val ${cls}">${v}</span>
+      </div>`
+    ).join('');
+  }
+
+  function update() {
+    const p = getP();
+    cv.width  = p.cvW;
+    cv.height = p.cvH;
+    const slider = document.getElementById('oaSlider');
+    slider.min = p.OA_min; slider.max = p.OA_max;
+    const OA = Math.max(p.OA_min, Math.min(p.OA_max, p.OA));
+    slider.value = OA; p.OA = OA;
+    document.getElementById('oaVal').textContent = OA.toFixed(0)+' mm';
+    const g = solve(p);
+    const f = calcF(p, g);
+    draw(p, g, f);
+    updateResults(p, f);
+  }
+
+  document.getElementById('oaSlider').addEventListener('input', update);
+  ['p_bore','p_rod','p_pres','p_AB','p_BC','p_y','p_Bx','p_By','p_oamin','p_oamax','p_cvw','p_cvh']
+    .forEach(id => document.getElementById(id).addEventListener('change', update));
+
+  update();
+})();
+</script>
+</body>
+</html>
